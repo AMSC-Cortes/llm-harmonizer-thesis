@@ -1,0 +1,25 @@
+{
+  "artifact_id": "README_001",
+  "artifact_type": "README explaining authentication flow",
+  "source_language": "es",
+  "target_language": "en",
+  "current_content": "...",
+  "aligned_context": {
+    "code_entities": [
+      "AuthService",
+      "JWTValidator",
+      "login()"
+    ],
+    "domain_terms": {
+      "token": "authentication token",
+      "sesión": "session"
+    }
+  },
+  "constraints": {
+    "preserve_meaning": true,
+    "do_not_add_information": true,
+    "terminology_source": "ledger",
+    "tone": "technical documentation",
+    "tense": "present simple"
+  }
+}

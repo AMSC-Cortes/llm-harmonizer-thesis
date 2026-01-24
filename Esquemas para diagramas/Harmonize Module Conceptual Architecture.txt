@@ -1,0 +1,9 @@
+[ Ledger Entry ]
+       ↓
+[ Harmonize Input Packet ]
+       ↓
+[ LLM (Constrained Prompt) ]
+       ↓
+[ Harmonized Output ]
+       ↓
+[ Trace Metadata ]

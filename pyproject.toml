@@ -1,0 +1,28 @@
+[project]
+name = "doc-harmonizer"
+version = "0.1.0"
+description = "LLM-based software documentation harmonizer (FastAPI + freeCodeCamp)"
+requires-python = ">=3.10"
+dependencies = [
+  "pydantic>=2.5",
+  "typer>=0.12",
+  "rich>=13.7",
+  "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+harmonizer = "harmonizer.cli:main"
+
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

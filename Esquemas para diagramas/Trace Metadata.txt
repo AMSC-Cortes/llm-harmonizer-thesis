@@ -1,0 +1,13 @@
+{
+  "artifact_id": "README_001",
+  "operation": "harmonize",
+  "llm_model": "gpt-4.x",
+  "input_hash": "a9f3c1...",
+  "output_hash": "b72e91...",
+  "constraints_applied": [
+    "preserve_meaning",
+    "ledger_terminology",
+    "technical_tone"
+  ],
+  "timestamp": "2026-01-20T14:05:00Z"
+}

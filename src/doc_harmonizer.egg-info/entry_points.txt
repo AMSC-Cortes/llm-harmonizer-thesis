@@ -1,0 +1,2 @@
+[console_scripts]
+harmonizer = harmonizer.cli:main

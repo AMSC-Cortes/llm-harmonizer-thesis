@@ -1,0 +1,1 @@
+The authentication service validates user credentials and generates an authentication token using JWT.
