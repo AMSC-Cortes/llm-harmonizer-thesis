@@ -1,7 +1,8 @@
 import hashlib
 import json
+from harmonizer.utils.lang import infer_fastapi_lang_from_path
 from pathlib import Path
-from typing import List, Dict
+from typing import List, Dict,Optional
 
 SUPPORTED_EXT = {".md", ".mdx", ".rst", ".json"}
 
@@ -21,14 +22,21 @@ EXCLUDED_DIRS = {
 
 
 
-def detect_language(text: str) -> str:
-    # Heurística simple (mejoraremos después)
+def detect_language(text: str, path: Optional[Path] = None) -> str:
+    # Si tenemos la ruta, la ruta es la verdad absoluta en FastAPI
+    if path:
+        parts = [p.lower() for p in path.parts]
+        for lang in ["en", "es", "de", "zh", "ja", "ko"]:
+            if lang in parts:
+                return lang
+
+    # Si no hay ruta, mantenemos tu heurística actual como fallback
     sample = text.lower()
-    if any(w in sample for w in [" el ", " la ", " los ", " las ", " una "]):
-        return "es"
-    if any(w in sample for w in [" the ", " and ", " with ", " this "]):
-        return "en"
-    return "unknown"
+    if any(w in sample for w in [" el ", " la ", " los "]): return "es"
+    if any(w in sample for w in [" der ", " die ", " das "]): return "de"
+    if any(w in sample for w in [" the ", " and "]): return "en"
+    
+    return "en" # Fallback seguro
 
 
 def file_hash(path: Path) -> str:
@@ -41,49 +49,86 @@ def file_hash(path: Path) -> str:
 
 def ingest_repo(repo_name: str, root_path: Path) -> List[Dict]:
     artifacts = []
-
     for path in root_path.rglob("*"):
         if any(part in EXCLUDED_DIRS for part in path.parts):
             continue
-        if path.suffix.lower() in SUPPORTED_EXT and path.is_file():
-                
-            try:
-                content = path.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
-                continue
+        if path.suffix.lower() not in SUPPORTED_EXT or not path.is_file():
+            continue
 
-            artifacts.append(
-                {
-                    "repo": repo_name,
-                    "path": str(path.relative_to(root_path)),
-                    "ext": path.suffix.lower(),
-                    "language": infer_language_from_path(path) or detect_language(content),
-                    "hash": file_hash(path),
-                    "size_bytes": path.stat().st_size,
-                    "doc_type": "json" if path.suffix.lower() == ".json" else "text",
+        # ✅ Define rel_path ANTES de leer contenido
+        rel_path = str(path.relative_to(root_path)).replace("\\", "/")
 
-                }
-            )
+        try:
+            content = path.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
 
+        # ✅ language repo-aware primero
+        lang = None
+        if repo_name == "fastapi":
+            lang = infer_fastapi_lang_from_path(rel_path)
+
+        # fallback genérico (si lo usas)
+        if not lang:
+            lang = detect_language(content)
+
+        # ✅ filtro experimental
+        allowed = {"en", "es", "de", "zh"}
+        if repo_name == "fastapi" and lang not in allowed:
+            continue
+
+        artifacts.append(
+            {
+                "repo": repo_name,
+                "path": rel_path,
+                "ext": path.suffix.lower(),
+                "language": lang,
+                "hash": file_hash(path),
+                "size_bytes": path.stat().st_size,
+                "doc_type": "json" if path.suffix.lower() == ".json" else "text",
+            }
+        )
+
+    
     return artifacts
 
 
 def save_manifest(artifacts: List[Dict], out_path: Path):
+    """Guarda los artefactos en formato JSONL (una línea por objeto)."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as f:
-        json.dump(artifacts, f, indent=2)
+        for art in artifacts:
+            # json.dumps convierte el dict a string y añadimos el salto de línea
+            f.write(json.dumps(art, ensure_ascii=False) + "\n")
 
 
-def infer_language_from_path(path: Path) -> str | None:
-    for part in path.parts:
-        p = part.lower()
-        if p in {"en", "en-us"}:
-            return "en"
-        if p in {"es", "es-es", "es-mx"}:
-            return "es"
-        if p in {"de", "de-de"}:
-            return "de"
-        if p in {"zh", "zh-cn", "zh-hans"}:
-            return "zh"
-    return None
+def infer_language_from_path(path: Path) -> str:
+    """
+    Determina el idioma basado estrictamente en la jerarquía de carpetas.
+    Estructura FastAPI: docs/{lang}/docs/...
+    """
+    valid_langs = {"en", "es", "de", "zh", "ja", "ko", "pt", "fr", "it", "ru", "tr"}
+    
+    # Convertimos a partes de ruta (lista de carpetas)
+    parts = [p.lower() for p in path.parts]
+    
+    # Buscamos la carpeta 'docs' que es la raíz de la documentación
+    if "docs" in parts:
+        idx = parts.index("docs")
+        # El código de idioma en FastAPI SIEMPRE está justo después de la primera carpeta 'docs'
+        # Ejemplo: docs/es/docs/index.md -> parts[idx + 1] es 'es'
+        if idx + 1 < len(parts):
+            potential_lang = parts[idx + 1]
+            if potential_lang in valid_langs:
+                return potential_lang
+                
+    # Si es un archivo en la raíz del repo o fuera de /docs/, 
+    # comprobamos si alguna parte del path es un idioma válido
+    for lang in valid_langs:
+        if lang in parts:
+            return lang
+            
+    # Por defecto, si no se encuentra en una carpeta específica, asumimos inglés
+    # (Esto protege los archivos raíz del repo)
+    return "en"
 

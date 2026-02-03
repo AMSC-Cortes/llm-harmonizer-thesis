@@ -131,8 +131,8 @@ def score_rules(src: Dict[str, Any], tgt: Dict[str, Any]) -> Tuple[float, Dict[s
 
 def align_with_rules(
     segments_path: Path,
-    source_lang: str = "en",
-    target_lang: str = "de",
+    source_lang: str = "de", # Default extranjero
+    target_lang: str = "en", # Target inglés
     top_k: int = 3,
     threshold: float = 0.80,
 ) -> Dict[str, Any]:
@@ -146,13 +146,19 @@ def align_with_rules(
         if (s.get("language") or "").lower() == source_lang.lower()
         and s.get("title") is not None
         and s.get("level") is not None
+        and (
+            source_lang.lower() != "en"
+            or str(s.get("path", "")).replace("\\", "/").startswith("docs/en/")
+        )
     ]
+
     tgt_all = [
         s for s in read_jsonl(segments_path)
         if (s.get("language") or "").lower() == target_lang.lower()
         and s.get("title") is not None
         and s.get("level") is not None
     ]
+
 
     if not src_all or not tgt_all:
         return {

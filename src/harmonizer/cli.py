@@ -3,13 +3,19 @@ load_dotenv()
 
 from harmonizer.pipelines.harmonize import run_harmonizer_batch
 import os
+import random
 import typer
 from rich import print
 from harmonizer.config import settings
 from pathlib import Path
 from harmonizer.pipelines.ingest import ingest_repo, save_manifest
 from harmonizer.pipelines.align_rules import align_with_rules, save_alignment_rules
+from harmonizer.pipelines.align_embeddings import align_with_embeddings
 from harmonizer.pipelines.merge_hybrid import merge_rules_and_embeddings
+# Importaciones de tus pipelines
+from harmonizer.pipelines.align_rules import align_with_rules, save_alignment_rules
+from harmonizer.pipelines.align_embeddings import align_with_embeddings, save_alignment as save_alignment_embed
+# Nota: Usamos 'as save_alignment_embed' para que coincida con el nombre que busca el comando
 from typing import List, Optional
 import json
 
@@ -64,34 +70,50 @@ def segment(
 
 from harmonizer.pipelines.align_segments import align_segments, save_alignment
 
+
 @app.command()
 def align(
-    inp: Path = typer.Option(..., exists=True, help="Entrada JSONL segmentada"),
-    out: Path = typer.Option(..., help="Salida JSON con pares alineados"),
-    source_lang: str = typer.Option("en", help="Idioma fuente"),
-    target_langs: str = typer.Option("es,de", help="Idiomas objetivo separados por coma"),
+    segments_path: Path = typer.Option(..., exists=True, help="Ruta al manifest.json o segmentos.jsonl"),
+    source_langs: str = typer.Option("es,zh,de", help="Idiomas origen separados por coma"),
+    sample: int = typer.Option(10000, help="Cantidad de segmentos a samplear (10000 = Full Repo)"),
 ):
-    """Alinea segmentos multilingües por ruta+título+nivel (baseline determinista)."""
-    langs = [x.strip() for x in target_langs.split(",") if x.strip()]
-    report = align_segments(inp, source_lang=source_lang, target_langs=langs)
-    save_alignment(report, out)
-    print("[green]OK[/green] - alignment generado")
+    """Alinea segmentos multilingües y genera ledgers JSONL para armonización."""
+    # 1. Limpieza de la lista de idiomas
+    langs = [l.strip() for l in source_langs.split(",") if l.strip()]
+    
+    # Definimos la ruta de salida para esta corrida de tesis
+    output_dir = Path("data/runs/2026-01-24_alignment")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    
+    for lang in langs:
+        typer.echo(f"\n🚀 Procesando alineación: {lang.upper()} -> EN")
+        
+        # 2. Motor de búsqueda semántica (Embeddings)
+        report = align_with_embeddings(
+            segments_path=segments_path,
+            source_lang=lang, 
+            target_lang="en",
+            threshold=0.85
+        )
+        
+        pairs = report.get("pairs", [])
+        if not pairs:
+            typer.echo(f"[yellow]⚠️ No se hallaron pares para {lang}[/yellow]")
+            continue
 
-from harmonizer.pipelines.align_embeddings import align_with_embeddings, save_alignment as save_alignment_embed
-
-@app.command("align-emb")
-def align_emb(
-    inp: Path = typer.Option(..., exists=True, help="Entrada JSONL segmentada"),
-    out: Path = typer.Option(..., help="Salida JSON con pares alineados (embeddings)"),
-    source_lang: str = typer.Option("en", help="Idioma fuente"),
-    target_lang: str = typer.Option("de", help="Idioma destino"),
-    top_k: int = typer.Option(3, help="Top-K candidatos por segmento fuente"),
-    threshold: float = typer.Option(0.65, help="Umbral de similitud coseno"),
-):
-    """Alinea segmentos usando embeddings multilingües (SentenceTransformers)."""
-    report = align_with_embeddings(inp, source_lang=source_lang, target_lang=target_lang, top_k=top_k, threshold=threshold)
-    save_alignment_embed(report, out)
-    print("[green]OK[/green] - alignment (embeddings) generado")
+        # 3. Lógica de Muestreo para la Tesis
+        # Si el repo tiene menos de 'sample' segmentos, toma todos.
+        num_to_sample = int(min(len(pairs), int(sample)))
+        sampled_pairs = random.sample(pairs, num_to_sample)
+        
+        # 4. Guardado en formato JSONL (Una línea por objeto)
+        out_path = output_dir / f"ledger_{lang}_en.jsonl"
+        with out_path.open("w", encoding="utf-8") as f:
+            for p in sampled_pairs:
+                # Usamos ensure_ascii=False para soportar Chino (zh) correctamente
+                f.write(json.dumps(p, ensure_ascii=False) + "\n")
+                
+        typer.echo(f"[green]✅ OK[/green] Ledger creado ({num_to_sample} pares) en: {out_path}")
 
 @app.command("align-emb-all")
 def align_emb_all(
@@ -322,61 +344,65 @@ def align_rules_all(
 
 @app.command("merge-hybrid-all")
 def merge_hybrid_all(
-    inp_segments: Path = typer.Option(..., exists=True, help="segments JSONL (solo para trazabilidad)"),
-    align_dir: Path = typer.Option(..., exists=True, help="Directorio 03_align con align_emb y align_rules"),
+    inp_segments: Path = typer.Option(..., exists=True, help="segments JSONL"),
+    align_dir: Path = typer.Option(..., exists=True, help="Directorio 03_align"),
     out_dir: Path = typer.Option(..., help="Directorio 04_hybrid"),
     source_lang: str = typer.Option("en", help="Idioma fuente"),
-    targets: str = typer.Option("auto", help="'auto' o lista separada por coma"),
-    top_k_keep: int = typer.Option(3, help="Top-K a conservar en el ledger"),
+    targets: str = typer.Option("auto", help="'auto' o lista"),
+    top_k_keep: int = typer.Option(3, help="Top-K a conservar"),
 ):
-    out_dir.mkdir(parents=True, exist_ok=True)
+    # --- BLOQUE DE LIMPIEZA ANTIE-RRORES ---
+    # Limpiamos las rutas
+    actual_inp = Path(str(inp_segments.default if hasattr(inp_segments, "default") else inp_segments))
+    actual_align = Path(str(align_dir.default if hasattr(align_dir, "default") else align_dir))
+    actual_out = Path(str(out_dir.default if hasattr(out_dir, "default") else out_dir))
+    
+    # !!! ESTA ES LA CLAVE PARA EL ERROR DE SLICE !!!
+    # Forzamos que top_k_keep sea un entero real
+    actual_top_k = int(top_k_keep.default if hasattr(top_k_keep, "default") else top_k_keep)
+    
+    actual_out.mkdir(parents=True, exist_ok=True)
+    src_lang = str(source_lang.default if hasattr(source_lang, "default") else source_lang).strip().lower()
 
-    # Detectar targets a partir de archivos existentes (más confiable que leer JSONL otra vez)
-    if targets.strip().lower() == "auto":
+    # Detectar targets
+    targets_raw = str(targets.default if hasattr(targets, "default") else targets)
+    if targets_raw.strip().lower() == "auto":
         targets_list = []
-        for p in align_dir.glob(f"align_emb_{source_lang}_*.json"):
-            name = p.stem  # align_emb_en_de
-            tgt = name.split("_")[-1]
-            if tgt in {"index", source_lang, "unknown"}:
-                continue
-            if tgt != source_lang and tgt != "index":
+        for p in actual_align.glob(f"align_emb_{src_lang}_*.json"):
+            tgt = p.stem.split("_")[-1]
+            if tgt not in {"index", src_lang, "unknown"}:
                 targets_list.append(tgt)
         targets_list = sorted(set(targets_list))
-        if not targets_list:
-            raise typer.BadParameter("No se detectaron align_emb para targets en align_dir.")
-        typer.echo(f"[cyan]AUTO[/cyan] targets: {', '.join(targets_list)}")
     else:
-        targets_list = [t.strip().lower() for t in targets.split(",") if t.strip()]
+        targets_list = [t.strip().lower() for t in targets_raw.split(",") if t.strip()]
 
     summaries = []
     for tgt in targets_list:
-        emb_path = align_dir / f"align_emb_{source_lang}_{tgt}.json"
-        rules_path = align_dir / f"align_rules_{source_lang}_{tgt}.json"
-        if not emb_path.exists():
-            typer.echo(f"[yellow]SKIP[/yellow] falta {emb_path.name}")
-            continue
-        if not rules_path.exists():
-            typer.echo(f"[yellow]SKIP[/yellow] falta {rules_path.name}")
+        emb_path = actual_align / f"align_emb_{src_lang}_{tgt}.json"
+        rules_path = actual_align / f"align_rules_{src_lang}_{tgt}.json"
+        
+        if not emb_path.exists() or not rules_path.exists():
             continue
 
-        out_ledger = out_dir / f"ledger_{source_lang}_{tgt}.jsonl"
+        out_ledger = actual_out / f"ledger_{src_lang}_{tgt}.jsonl"
+        
+        # Aquí usamos actual_top_k (el entero) en lugar del objeto top_k_keep
         summary = merge_rules_and_embeddings(
-            segments_path=inp_segments,
+            segments_path=actual_inp,
             rules_report_path=rules_path,
             emb_report_path=emb_path,
             out_ledger_path=out_ledger,
-            source_lang=source_lang,
+            source_lang=src_lang,
             target_lang=tgt,
-            top_k_keep=top_k_keep,
+            top_k_keep=actual_top_k, 
         )
         typer.echo(f"[green]OK[/green] {out_ledger.name}")
         summaries.append(summary)
 
-    # resumen global
-    summary_path = out_dir / f"hybrid_summary_{source_lang}.json"
+    # Guardar resumen
+    summary_path = actual_out / f"hybrid_summary_{src_lang}.json"
     with summary_path.open("w", encoding="utf-8") as f:
         json.dump({"summaries": summaries}, f, indent=2, ensure_ascii=False)
-    typer.echo(f"[cyan]SUMMARY[/cyan] {summary_path}")
 
 @app.command()
 def harmonize(
@@ -395,6 +421,117 @@ def harmonize(
     counts = run_harmonizer_batch(ledger_jsonl_path=ledger_path, out_dir=out_dir, dry_run=dry_run, limit=n)
     print(counts)
 
+@app.command()
+def prepare_ledgers(
+    # Cambiamos para que acepte muchos idiomas por defecto
+    source_langs: str = typer.Option("es,de,fr,zh,ja,ko,pt,it,ru", help="Idiomas a procesar"),
+    segments_path: Path = typer.Option(
+        "data/runs/2026-01-20_fastapi/02_segments/fastapi_segments.jsonl", 
+        help="Ruta a segmentos indexados"),
+    sample: int = typer.Option(5, help="Muestra pequeña por cada idioma")
+):
+    """
+    Genera ledgers multilingües (L -> EN) organizados por fecha y con muestreo.
+    """
+    # 1. Definir carpeta de la corrida (RUN)
+    today = "2026-01-24" 
+    run_dir = Path(f"data/runs/{today}_fastapi_to_EN/01_alignment")
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    langs = [l.strip() for l in source_langs.split(",")]
+    
+    for lang in langs:
+        typer.echo(f"\n🚀 Iniciando alineación: {lang.upper()} -> EN")
+        
+        # 2. Llamar al motor de alineación (Foreign -> English)
+        report = align_with_embeddings(
+            segments_path=segments_path,
+            source_lang=lang,
+            target_lang="en",
+            threshold=0.85
+        )
+        
+        pairs = report.get("pairs", [])
+        if not pairs:
+            typer.echo(f"[yellow]⚠️ Advertencia:[/yellow] No se hallaron pares para {lang}")
+            continue
+
+        # 3. Muestreo aleatorio (Sampling)
+        # Usamos min() por si hay menos de 20 pares encontrados
+        num_to_sample = int(min(len(pairs), int(sample)))
+        sampled = random.sample(pairs, num_to_sample)
+        
+        # 4. Guardar dentro de la carpeta organizada
+        out_path = run_dir / f"ledger_{lang}_en_sampled.jsonl"
+        
+        with out_path.open("w", encoding="utf-8") as f:
+            for p in sampled:
+                f.write(json.dumps(p, ensure_ascii=False) + "\n")
+                
+        typer.echo(f"[green]✅ OK[/green] Ledger creado con {num_to_sample} ejemplos en: {out_path}")   
+
+@app.command()
+def run_alignment_pipeline(
+    segments_path: Path = typer.Option(..., exists=True, help="Ruta al segments.jsonl"),
+    out_dir: Path = typer.Option(Path("data/runs/nightly_full"), help="Carpeta de salida"),
+    target_lang: str = typer.Option("en", help="Idioma destino (el estándar, ej: en)"),
+    sources: str = typer.Option("es,de,zh", help="Idiomas origen a alinear")
+):
+    """
+    PROCESO NOCTURNO: Ejecuta el flujo completo de alineación blindado contra errores de tipos.
+    """
+    # 1. Preparar rutas como objetos Path reales
+    base_out = Path(str(out_dir))
+    base_out.mkdir(parents=True, exist_ok=True)
+    
+    align_dir = base_out / "03_align"
+    hybrid_dir = base_out / "04_hybrid"
+    
+    segments_path_real = Path(str(segments_path))
+    sources_str = str(sources)
+    target_lang_str = str(target_lang)
+
+    typer.secho(f"\n🌙 Iniciando Pipeline: {sources_str} -> {target_lang_str.upper()}", fg=typer.colors.MAGENTA, bold=True)
+
+    # STEP 1: REGLAS
+    typer.echo("📏 Paso 1/3: Alineación por Reglas...")
+    align_rules_all(
+        inp=segments_path_real, 
+        out_dir=align_dir, 
+        source_lang=target_lang_str, 
+        targets=sources_str,
+        top_k=int(3),           # <--- Forzamos INT aquí
+        threshold=float(0.80),  # <--- Forzamos FLOAT aquí
+    )
+
+ # STEP 2: EMBEDDINGS (Pasa todos los parámetros que la función espera)
+    typer.echo("🧠 Paso 2/3: Alineación por Embeddings...")
+    align_emb_all(
+        inp=segments_path_real, 
+        out_dir=align_dir, 
+        source_lang=target_lang_str, 
+        targets=sources_str,
+        top_k=int(3),           # <--- Forzamos INT aquí
+        threshold=float(0.85),  # <--- Forzamos FLOAT aquí
+        model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2", # PASALO MANUAL
+        clean_old=True,   # PASALO MANUAL
+        write_index=True  # PASALO MANUAL
+    )
+
+# STEP 3: HYBRID MERGE (Blindaje total)
+    typer.echo("🧬 Paso 3/3: Fusión Híbrida y creación de Ledgers...")
+    merge_hybrid_all(
+        inp_segments=segments_path_real, 
+        align_dir=Path(str(align_dir)), 
+        out_dir=Path(str(hybrid_dir)), 
+        source_lang=str(target_lang_str), 
+        targets=str(sources_str),
+        top_k_keep=3  # <-- Pásalo como número literal
+        # Pasamos los booleanos y valores por defecto explícitamente 
+        # para que Typer no meta objetos OptionInfo
+        
+    )
+    typer.secho(f"\n✨ ¡Pipeline completado! Los ledgers están en: {hybrid_dir}", fg=typer.colors.GREEN, bold=True)
 
 def main():
     app()

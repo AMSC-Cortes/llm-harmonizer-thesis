@@ -16,7 +16,6 @@ import random
 import requests
 
 
-print("[LLMAdapter.call] entered")
 
 
 Decision = Literal["ACCEPT", "FLAG", "REJECT"]
@@ -88,19 +87,19 @@ class HarmonizeResult:
 
 
 # -----------------------------
-# Prompt template (STATIC)
+# Prompt template (UPDATED FOR FOREIGN -> ENGLISH)
 # -----------------------------
 HARMONIZE_PROMPT_TEMPLATE = """You are a controlled documentation harmonization system.
 
 Rules:
-- Do NOT add new information.
+- Translate the content into clear, technical ENGLISH.
+- Do NOT add new information not present in the original.
 - Do NOT remove meaning.
-- Do NOT infer missing details.
 - Use ONLY the provided terminology mappings when relevant.
 - Follow the given constraints strictly.
-- Output ONLY the rewritten content (no explanations, no headings).
+- Output ONLY the rewritten English content (no explanations, no headings).
 
-Aligned Context:
+Aligned Context (Reference English Material):
 {aligned_context}
 
 Terminology Mappings:
@@ -109,10 +108,10 @@ Terminology Mappings:
 Constraints:
 {constraints}
 
-Original Content:
+Original Content (Source Language):
 {original_content}
 
-Rewritten Content:
+Rewritten Content (English):
 """
 
 
@@ -310,61 +309,72 @@ def map_ledger_row_to_entry(row: Dict[str, Any]) -> LedgerEntry:
 
     repo = src.get("repo", "unknown")
     src_lang = src.get("language", "unknown")
-    tgt_lang = row.get("target_lang") or chosen.get("language") or "unknown"
+
+    # Target: canonical EN por defecto
+    tgt_lang = row.get("target_lang") or "en"
 
     # Build stable artifact_id
-    path = chosen.get("path") or src.get("path") or "unknown_path"
-    seg = chosen.get("segment_id", src.get("segment_id", "na"))
+    path = src.get("path") or "unknown_path"
+    seg = src.get("segment_id", "na")
+
     artifact_id = f"{repo}__{path}__seg{seg}__{src_lang}_to_{tgt_lang}"
     artifact_id = artifact_id.replace("\\", "_").replace("/", "_").replace(" ", "_")
 
-    # Resolve target content (this is what we harmonize)
     repo_root = os.environ.get("FASTAPI_REPO_PATH", "")
-    tgt_title = chosen.get("title")
-    tgt_level = chosen.get("level")
-    tgt_ct = chosen.get("content_type") or src.get("content_type") or "segment"
+    src_title = src.get("title")
+    src_level = src.get("level")
+    src_ct = src.get("content_type") or "segment"
 
+    # 1) Construir contexto alineado (para tener reference_text disponible)
+    aligned_context = {
+        "source_ref": src,
+        "reference_english_segment": chosen,
+        "reference_text": "",
+    }
+
+    if repo_root and chosen.get("path"):
+        ref_text = resolve_content_from_repo(
+            repo_root=repo_root,
+            rel_path=chosen.get("path"),
+            content_type=chosen.get("content_type"),
+            title=chosen.get("title"),
+            level=chosen.get("level"),
+        )
+        if ref_text:
+            aligned_context["reference_text"] = ref_text
+
+    # 2) Resolver contenido original (source language)
     original_content = ""
     if repo_root:
         original_content = resolve_content_from_repo(
             repo_root=repo_root,
             rel_path=path,
-            content_type=tgt_ct,
-            title=tgt_title,
-            level=tgt_level,
-        )
+            content_type=src_ct,
+            title=src_title,
+            level=src_level,
+        ) or ""
 
-    aligned_context = {
-        "source_ref": src,
-        "chosen_target_ref": chosen,
-        # Useful context: source English section (optional)
-        "source_text_available": False,
-    }
-
-    # Optionally also resolve source content for context (not harmonized)
-    if repo_root and src.get("path"):
-        source_text = resolve_content_from_repo(
-            repo_root=repo_root,
-            rel_path=src.get("path"),
-            content_type=src.get("content_type"),
-            title=src.get("title"),
-            level=src.get("level"),
-        )
-        if source_text:
-            aligned_context["source_text_available"] = True
-            aligned_context["source_text"] = source_text
+    # 3) Fallback: si el contenido source es trivial, usar EN de referencia
+    # Esto evita armonizar headings sueltos.
+    if _is_trivial_segment(str(original_content), min_chars=80, min_words=12):
+        ref_text = aligned_context.get("reference_text", "")
+        if ref_text and not _is_trivial_segment(str(ref_text), min_chars=80, min_words=12):
+            original_content = ref_text
+            # opcional: marcar que el contenido base fue EN (útil en auditoría)
+            src_lang = "en"
 
     return LedgerEntry(
         artifact_id=artifact_id,
-        artifact_type=str(src.get("content_type") or "segment"),
+        artifact_type=str(src_ct),
         source_language=str(src_lang),
         target_language=str(tgt_lang),
-        original_content=str(original_content),  # <-- now non-empty if file exists
+        original_content=str(original_content),
         aligned_context=aligned_context,
         terminology=row.get("terminology") or {},
         constraints=row.get("constraints") or {"min_length_ratio": 0.3, "max_length_ratio": 3.0},
         ledger_snapshot_id=str(row.get("ledger_snapshot_id") or "unknown"),
     )
+
 
 
 
@@ -383,9 +393,10 @@ def harmonize_one(entry: LedgerEntry, adapter: Optional[LLMAdapter], dry_run: bo
     usage = {}
 
     if dry_run:
-        # Dry-run strategy: keep semantics stable by using original content as "output"
-        raw = packet.original_content
-        model_id = "dry_run"
+        # CAMBIO: Simulamos una armonización al inglés para que pase las validaciones
+        # En lugar de devolver el alemán original, devolvemos un texto placeholder claro.
+        raw = f"[DRY-RUN HARMONIZATION TO {packet.target_language.upper()}] {packet.original_content[:100]}..."
+        model_id = "dry_run_sim"
     else:
         assert adapter is not None
         res = adapter.call(prompt)
@@ -464,7 +475,45 @@ def get_segment_content(
 # -----------------------------
 # Batch runner
 # -----------------------------
-   
+
+import re
+
+_HEADING_RE = re.compile(r"^\s*#{1,6}\s+\S+")
+_ANCHOR_ONLY_RE = re.compile(r"\{\s*#[-_a-zA-Z0-9]+\s*\}")
+
+def _word_count(text: str) -> int:
+    return len([w for w in re.split(r"\s+", text.strip()) if w])
+
+def _is_trivial_segment(text: str, *, min_chars: int = 80, min_words: int = 12) -> bool:
+    """
+    Heurística para filtrar segmentos sin contenido real:
+    - headings/anchors sueltos
+    - muy cortos
+    - típicamente 1 sola línea
+    """
+    if not text:
+        return True
+
+    t = text.strip()
+    # Normaliza espacios
+    t_one_line = " ".join(t.split())
+
+    # Reglas de longitud
+    if len(t_one_line) < min_chars:
+        return True
+    if _word_count(t_one_line) < min_words:
+        return True
+
+    # Si parece heading y no tiene más de una línea/parrafo real, se descarta
+    is_heading = bool(_HEADING_RE.match(t)) or t.lstrip().startswith("#")
+    has_anchor = bool(_ANCHOR_ONLY_RE.search(t_one_line)) or "{ #" in t_one_line
+
+    # Caso típico: "Lifespan Events { #lifespan-events }"
+    if (is_heading or has_anchor) and ("\n" not in t):
+        return True
+
+    return False
+
 
 def run_harmonizer_batch(
     ledger_jsonl_path: str,
@@ -476,18 +525,54 @@ def run_harmonizer_batch(
 
     _ensure_dir(out_dir)
     harmonized_dir = os.path.join(out_dir, "harmonized")
-    rejected_dir = os.path.join(out_dir, "rejected")   # NEW
+    rejected_dir = os.path.join(out_dir, "rejected")
     audit_path = os.path.join(out_dir, "audit_log.jsonl")
 
+    # Inicializamos el adaptador solo si no es dry_run
     adapter = None if dry_run else LLMAdapter()
 
-    counts = {"ACCEPT": 0, "FLAG": 0, "REJECT": 0, "TOTAL": 0}
+    counts = {
+        "ACCEPT": 0,
+        "FLAG": 0,
+        "REJECT": 0,
+        "TOTAL": 0,              # procesados (pasaron filtro)
+        "SKIPPED_TRIVIAL": 0     # descartados por ser muy cortos/heading-only
+    }
 
-    for i, row in enumerate(iter_ledger_jsonl(ledger_jsonl_path), start=1):
-        if limit is not None and i > limit:
+    processed = 0  # cuenta solo los que sí procesamos (después del filtro)
+
+    for row_idx, row in enumerate(iter_ledger_jsonl(ledger_jsonl_path), start=1):
+        entry = map_ledger_row_to_entry(row)
+
+        # Usa el texto original que ya imprimes en dry-run
+        content = (entry.original_content or "").strip()
+        ref_text = (entry.aligned_context.get("reference_text") or "").strip()
+
+        # Selección de texto para filtrar (y opcionalmente para debug)
+        filter_text = content if content else ref_text
+        if _is_trivial_segment(filter_text, min_chars=80, min_words=12):
+            counts["SKIPPED_TRIVIAL"] += 1
+            if dry_run:
+                preview = filter_text[:70].replace("\n", " ")
+                print(f"\n[DRY-RUN][SKIP] Row {row_idx} trivial segment: {preview}...")
+            continue
+
+
+        # Aplicar límite sobre los procesados reales
+        processed += 1
+        if limit is not None and processed > limit:
             break
 
-        entry = map_ledger_row_to_entry(row)
+        # --- LOGICA DE INSPECCIÓN PARA DRY RUN ---
+        if dry_run:
+            print(f"\n[DRY-RUN] Processing Item {processed} (row {row_idx})")
+            print(f"  Artifact: {entry.artifact_id}")
+            print(f"  Direction: {entry.source_language} -> {entry.target_language}")
+            print(f"  Source Path: {entry.aligned_context.get('source_ref', {}).get('path')}")
+            preview = content[:70].replace('\n', ' ')
+            print(f"  Original Content: {preview}...")
+        # -----------------------------------------
+
         res = harmonize_one(entry, adapter=adapter, dry_run=dry_run)
 
         counts["TOTAL"] += 1
@@ -498,7 +583,6 @@ def run_harmonizer_batch(
         if res.decision != "REJECT":
             persist_harmonized_artifact(harmonized_dir, entry.artifact_id, res.harmonized_content)
         else:
-            # NEW: keep rejected outputs for debugging
             persist_harmonized_artifact(rejected_dir, entry.artifact_id, res.harmonized_content)
 
     return counts

@@ -50,15 +50,11 @@ def decide(
     emb_best: Optional[Dict[str, Any]],
     T_rules_high: float = 0.95,
     T_rules_med: float = 0.80,
-    T_embed: float = 0.80,
+    T_embed: float = 0.82,      # Bajamos ligeramente de 0.85 a 0.82 para rescatar más Chino/Uk
     conflict_strong: float = 0.88,
 ) -> Dict[str, Any]:
     """
-    Devuelve decision dict con:
-      - chosen (target segment) o None
-      - decision_type
-      - confidence
-      - rationale
+    Devuelve decision dict con lógica mejorada para idiomas no latinos.
     """
     rb = float(rules_best["score"]) if rules_best else None
     eb = float(emb_best["score"]) if emb_best else None
@@ -66,7 +62,18 @@ def decide(
     rules_tgt = _tgt_uid((rules_best or {}).get("target", {})) if rules_best else None
     emb_tgt = _tgt_uid((emb_best or {}).get("target", {})) if emb_best else None
 
-    # 1) Rules high
+    # 1) PRIORIDAD: Consenso (Si ambos coinciden, bajamos la guardia)
+    # Si apuntan al mismo target, aceptamos scores desde 0.75
+    if rules_tgt and emb_tgt and rules_tgt == emb_tgt:
+        if (rb and rb >= 0.75) or (eb and eb >= 0.75):
+            return {
+                "chosen": rules_best.get("target"),
+                "decision_type": "HYBRID",
+                "confidence": "HIGH", # Es muy seguro si ambos coinciden
+                "rationale": {"rules_score": rb, "embed_score": eb, "note": "consensus_agreement"},
+            }
+
+    # 2) Rules high (Anclajes perfectos o casi perfectos)
     if rb is not None and rb >= T_rules_high:
         return {
             "chosen": (rules_best or {}).get("target"),
@@ -75,27 +82,19 @@ def decide(
             "rationale": {"rules_score": rb, "embed_score": eb, "note": "rules_high"},
         }
 
-    # 2) Hybrid agreement
-    if rb is not None and rb >= T_rules_med and eb is not None and eb >= T_embed and rules_tgt == emb_tgt:
-        return {
-            "chosen": (rules_best or {}).get("target"),
-            "decision_type": "HYBRID",
-            "confidence": "HIGH",
-            "rationale": {"rules_score": rb, "embed_score": eb, "note": "agree_rules_embed"},
-        }
-
-    # 3) Embed only
-    if (rb is None or rb < T_rules_med) and eb is not None and eb >= T_embed:
+    # 3) Embed only (Rescate semántico para Chino/Ucraniano)
+    # Aquí es donde 'About Pydantic' o 'Introducción' se salvan si las reglas fallan
+    if eb is not None and eb >= T_embed:
         conf = "HIGH" if eb >= 0.90 else "MED"
         return {
             "chosen": (emb_best or {}).get("target"),
             "decision_type": "EMBED_ONLY",
             "confidence": conf,
-            "rationale": {"rules_score": rb, "embed_score": eb, "note": "embed_threshold"},
+            "rationale": {"rules_score": rb, "embed_score": eb, "note": "embed_threshold_rescue"},
         }
 
-    # 4) Conflict strong (only if both exist and disagree)
-    if rb is not None and eb is not None and rules_tgt and emb_tgt and rules_tgt != emb_tgt and eb >= conflict_strong:
+    # 4) Conflict strong (Solo si ambos existen, discrepan y la IA es muy fuerte)
+    if rb is not None and eb is not None and rules_tgt != emb_tgt and eb >= conflict_strong:
         return {
             "chosen": (emb_best or {}).get("target"),
             "decision_type": "CONFLICT",
@@ -103,7 +102,16 @@ def decide(
             "rationale": {"rules_score": rb, "embed_score": eb, "note": "strong_embed_disagrees"},
         }
 
-    # 5) Unmatched
+    # 5) Fallback: Si las reglas son medianamente buenas pero no hubo consenso ni embed fuerte
+    if rb is not None and rb >= T_rules_med:
+         return {
+            "chosen": (rules_best or {}).get("target"),
+            "decision_type": "RULES_ONLY",
+            "confidence": "LOW",
+            "rationale": {"rules_score": rb, "embed_score": eb, "note": "rules_fallback_low_conf"},
+        }
+
+    # 6) Realmente no hay match
     return {
         "chosen": None,
         "decision_type": "UNMATCHED",
@@ -201,3 +209,50 @@ def merge_rules_and_embeddings(
         "stats": stats,
     }
     return summary
+
+if __name__ == "__main__":
+    print("🚀 Iniciando Hybrid Merge (Lógica de Consenso)")
+
+    # Ruta de entrada donde están tus JSON de reglas y embeddings
+    input_dir = Path(r"C:\Users\luzas\Documents\Thesis LLM Harmonizer\data\runs\nightly_full\03_align")
+    # Carpeta de salida para los nuevos Ledgers
+    output_dir = Path(r"C:\Users\luzas\Documents\Thesis LLM Harmonizer\data\runs\nightly_full\04_hybrid")
+    
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Idiomas que tienes en esa carpeta
+    languages = ["zh", "de", "es", "uk"] 
+
+    for lang in languages:
+        print(f"\n📦 Procesando idioma: {lang}...")
+        
+        # Formatos de nombre exactos proporcionados por el usuario
+        rules_in = input_dir / f"align_rules_en_{lang}.json"
+        emb_in   = input_dir / f"align_emb_en_{lang}.json"
+        ledger_out = output_dir / f"ledger_en_{lang}.jsonl"
+
+        if rules_in.exists() and emb_in.exists():
+            print(f"   🔍 Leyendo reglas: {rules_in.name}")
+            print(f"   🔍 Leyendo embeddings: {emb_in.name}")
+            
+            summary = merge_rules_and_embeddings(
+                segments_path=input_dir.parent, 
+                rules_report_path=rules_in,
+                emb_report_path=emb_in,
+                out_ledger_path=ledger_out,
+                source_lang="en",
+                target_lang=lang
+            )
+            
+            s = summary['stats']
+            print(f"   ✅ RESULTADO {lang.upper()}:")
+            print(f"      - Total procesados: {s['total_sources']}")
+            print(f"      - Matches exitosos: {s['matched']}")
+            print(f"      - Rescatados por Consenso (Hybrid): {s['hybrid']}")
+            print(f"      - Rescatados por IA (Embed Only): {s['embed_only']}")
+        else:
+            print(f"   ❌ ERROR: Archivos no encontrados para '{lang}'")
+            if not rules_in.exists(): print(f"      Falta: {rules_in.name}")
+            if not emb_in.exists():   print(f"      Falta: {emb_in.name}")
+
+    print("\n✨ Proceso terminado. Revisa los resultados en 04_hybrid.")

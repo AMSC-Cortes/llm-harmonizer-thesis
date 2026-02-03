@@ -1,0 +1,6 @@
+python -m harmonizer.run_pipeline \
+  --repo-name fastapi \
+  --repo-path "C:\path\to\fastapi" \
+  --run-id 2026-02-02_fastapi \
+  --targets es,de,zh \
+  --harmonize-limit 20

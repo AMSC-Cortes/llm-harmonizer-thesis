@@ -293,8 +293,12 @@ def iter_manifest(manifest_path: Path) -> Iterable[Dict[str, Any]]:
         Cada entrada del manifest como diccionario.
     """
     with manifest_path.open("r", encoding="utf-8") as f:
-        data = json.load(f)
-    yield from data
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            # Cargamos cada línea como un objeto independiente
+            yield json.loads(line)
 
 
 def parse_from_manifest(

@@ -11,7 +11,7 @@ from sentence_transformers import SentenceTransformer
 # (No es exhaustiva; si aparecen más, puedes extenderla sin riesgo.)
 LANG_DIRS = {
     "en", "es", "de", "fr", "it", "pt", "zh", "ja", "ko", "ru", "ar", "tr",
-    "nl", "sv", "no", "da", "fi", "pl", "cs", "hu", "ro", "bg", "el", "he",
+    "nl", "sv", "no", "da", "fi", "pl", "cs", "hu", "ro", "bg", "el", "he","uk",
 }
 
 
@@ -74,8 +74,8 @@ def _bucket_key(seg: Dict[str, Any]) -> Tuple[str, int]:
 
 def align_with_embeddings(
     segments_path: Path,
-    source_lang: str = "en",
-    target_lang: str = "de",
+    source_lang: str = "de", # CAMBIO: Default ahora es idioma extranjero
+    target_lang: str = "en", # CAMBIO: Target ahora es inglés
     model_name: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
     top_k: int = 3,
     threshold: float = 0.80,
@@ -94,19 +94,35 @@ def align_with_embeddings(
 
     model = SentenceTransformer(model_name)
 
-    # Filtramos solo headings (evita full_doc sin title/level)
+# Filtramos solo headings
     src_all = [
         s for s in read_jsonl(segments_path)
-        if (s.get("language") or "").lower() == source_lang
+        if (s.get("language") or "").lower() == source_lang.lower()
         and s.get("title") is not None
-        and s.get("level") is not None
+        # Quitamos el filtro de path estricto con barras y usamos una comprobación simple
+        and source_lang.lower() in s.get("path", "").lower().replace("\\", "/").split("/")
     ]
+
     tgt_all = [
         s for s in read_jsonl(segments_path)
-        if (s.get("language") or "").lower() == target_lang
+        if (s.get("language") or "").lower() == target_lang.lower()
         and s.get("title") is not None
-        and s.get("level") is not None
+        and target_lang.lower() in s.get("path", "").lower().replace("\\", "/").split("/")
     ]
+
+    # --- INICIO BLOQUE DE DIAGNÓSTICO ---
+    print(f"\n[DEBUG] Alineando {source_lang.upper()} -> {target_lang.upper()}")
+    print(f"  -> Segmentos Source encontrados: {len(src_all)}")
+    print(f"  -> Segmentos Target encontrados: {len(tgt_all)}")
+    
+    if len(src_all) > 0:
+        print(f"  -> Ejemplo Source path: {src_all[0].get('path', 'Sin path')}")
+    else:
+        print(f"  -> ¡ALERTA! La lista Source ({source_lang}) está vacía. Revisa el filtro.")
+
+    if len(tgt_all) > 0:
+        print(f"  -> Ejemplo Target path: {tgt_all[0].get('path', 'Sin path')}")
+    # --- FIN BLOQUE DE DIAGNÓSTICO ---
 
     if not src_all or not tgt_all:
         return {
