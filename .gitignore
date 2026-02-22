@@ -8,3 +8,7 @@ __pycache__/
 *.pyc
 out/
 data/raw/
+echo Esquemas\ para\ diagramas/key.txt>> .gitignore
+echo "*.env">> .gitignore
+echo ".env*">> .gitignore
+echo ".venv/">> .gitignore
