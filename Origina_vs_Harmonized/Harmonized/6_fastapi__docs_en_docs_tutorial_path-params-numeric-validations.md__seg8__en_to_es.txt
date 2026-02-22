@@ -1,0 +1,9 @@
+## Number validations: floats, greater than and less than { #number-validations-floats-greater-than-and-less-than }
+
+Number validations also apply to `float` values.
+
+It is important to be able to declare <abbr title="greater than"><code>gt</code></abbr> in addition to <abbr title="greater than or equal"><code>ge</code></abbr>. This allows you to require, for instance, that a value must be greater than `0`, even if it is less than `1`.
+
+Thus, `0.5` would be a valid value, while `0.0` or `0` would not be valid.
+
+The same applies for <abbr title="less than"><code>lt</code></abbr>.

@@ -1,0 +1,32 @@
+#### More details { #more-details }
+
+Let's say your file is named `myapp.py`.
+
+If you execute it with:
+
+<div class="termy">
+
+```console
+$ python myapp.py
+```
+
+</div>
+
+then the internal variable `__name__` in your file, which is automatically created by Python, will have the value of the string `"__main__"`.
+
+Therefore, the section:
+
+```Python
+    uvicorn.run(app, host="0.0.0.0", port=8000)
+```
+
+will be executed.
+
+---
+
+This will not occur if you import that module (file).
+
+Thus, if you have another file named `importer.py` with:
+
+```Python
+from myapp import app

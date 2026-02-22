@@ -139,6 +139,19 @@ def normalize_output(text: str) -> str:
     t = (text or "").strip().replace("\r\n", "\n").replace("\r", "\n")
     return t
 
+import re
+
+PY_DOCSTRING_RE = re.compile(r'("""|\'\'\')(.*?)(\1)', re.DOTALL)
+
+def extract_py_nl(text: str) -> str:
+    """Extract natural language from Python: docstrings + line comments."""
+    docstrings = [m.group(2).strip() for m in PY_DOCSTRING_RE.finditer(text)]
+    comments = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            comments.append(s.lstrip("#").strip())
+    return "\n".join([x for x in docstrings + comments if x])
 
 # -----------------------------
 # Packet + prompt
@@ -354,14 +367,31 @@ def map_ledger_row_to_entry(row: Dict[str, Any]) -> LedgerEntry:
             level=src_level,
         ) or ""
 
+    # 2.1) Si es .py, extraer SOLO lenguaje natural (docstrings + comments)
+    if path.lower().endswith(".py"):
+        original_content = extract_py_nl(str(original_content)) or ""
+    
+        # 🔍 DEBUG TEMPORAL (añádelo aquí)
+ #    print(
+   #      f"\n[DEBUG ORIGINAL_CONTENT]\n"
+     #    f"artifact_id={artifact_id}\n"
+       #  f"path={path}\n"
+        # f"language={src_lang}\n"
+        # f"content_preview=\n{original_content[:300]}\n"
+   #  )
     # 3) Fallback: si el contenido source es trivial, usar EN de referencia
     # Esto evita armonizar headings sueltos.
-    if _is_trivial_segment(str(original_content), min_chars=80, min_words=12):
-        ref_text = aligned_context.get("reference_text", "")
-        if ref_text and not _is_trivial_segment(str(ref_text), min_chars=80, min_words=12):
-            original_content = ref_text
-            # opcional: marcar que el contenido base fue EN (útil en auditoría)
-            src_lang = "en"
+
+    # 3.1) Fallback trivial SOLO para docs (no para .py comments/docstrings)
+   # Trivial fallback is useful for docs segments, but NOT for extracted code NL
+    if not path.lower().endswith(".py"):
+        if _is_trivial_segment(str(original_content), min_chars=30, min_words=5):
+            ref_text = aligned_context.get("reference_text", "")
+            if ref_text and not _is_trivial_segment(str(ref_text), min_chars=80, min_words=12):
+                original_content = ref_text
+                src_lang = "en"
+
+
 
     return LedgerEntry(
         artifact_id=artifact_id,

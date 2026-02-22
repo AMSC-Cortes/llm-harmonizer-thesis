@@ -1,0 +1,124 @@
+def extract_py_nl(text: str) -> str:
+    # Extract docstrings
+    docstrings = [m.group(2).strip() for m in PY_DOCSTRING_RE.finditer(text)]
+
+    # Extract comments
+    comments = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            comments.append(s.lstrip("#").strip())
+
+    return "\n".join([x for x in docstrings + comments if x])
+
+def detect_language(text: str, path: Optional[Path] = None) -> str:
+    # If a path is provided, the path is the absolute truth in FastAPI
+    if path:
+        parts = [p.lower() for p in path.parts]
+        for lang in ["en", "es", "de", "zh", "ja", "ko"]:
+            if lang in parts:
+                return lang
+
+    # If there is no path, we maintain your current heuristic as a fallback
+    sample = text.lower()
+    if any(w in sample for w in [" el ", " la ", " los ", " las ", " una ", " porque ", " para ", " también "]): return "es"
+    if any(w in sample for w in [" der ", " die ", " das ", " und ", " nicht ", " für ", " wird ", " mit ", "ß"]): return "de"
+    if any(w in sample for w in [" the ", " and "]): return "en"
+    
+    return "unknown" # Safe fallback
+
+def file_hash(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def ingest_repo(repo_name: str, root_path: Path) -> List[Dict]:
+    artifacts = []
+    for path in root_path.rglob("*"):
+        if any(part in EXCLUDED_DIRS for part in path.parts):
+            continue
+        if path.suffix.lower() not in SUPPORTED_EXT or not path.is_file():
+            continue
+
+        # Define rel_path BEFORE reading content
+        rel_path = str(path.relative_to(root_path)).replace("\\", "/")
+
+        try:
+            raw_content = path.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+
+        ext = path.suffix.lower()
+        content = raw_content
+        doc_type = "json" if ext == ".json" else "text"
+        extraction = "raw"
+
+        if ext == ".py":
+            content = extract_py_nl(raw_content)
+            doc_type = "code_nl"
+            extraction = "py_nl"
+
+        # Skip empty NL from code
+        if ext == ".py" and not content.strip():
+            continue
+
+        # Language repo-aware first
+        lang = None
+        if repo_name == "fastapi":
+            lang = infer_fastapi_lang_from_path(rel_path)
+
+        # Generic fallback (if used)
+        if not lang:
+            lang = detect_language(content)
+
+        if lang == "unknown":
+            continue
+
+        # Experimental filter
+        allowed = {"en", "es", "de", "zh"}
+        if repo_name == "fastapi" and lang not in allowed:
+            continue
+
+        artifacts.append(
+            {
+                "repo": repo_name,
+                "path": rel_path,
+                "ext": path.suffix.lower(),
+                "language": lang,
+                "hash": file_hash(path),
+                "size_bytes": path.stat().st_size,
+                "doc_type": doc_type,
+                "extraction": extraction,
+            }
+        )
+
+    return artifacts
+
+def save_manifest(artifacts: List[Dict], out_path: Path):
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as f:
+        for art in artifacts:
+            # json.dumps converts the dict to string and we add a newline
+            f.write(json.dumps(art, ensure_ascii=False) + "\n")
+
+def infer_language_from_path(path: Path) -> str:
+    # Extract docstrings
+    # Extract comments
+    # If a path is provided, the path is the absolute truth in FastAPI
+    # If there is no path, we maintain your current heuristic as a fallback
+    # Define rel_path BEFORE reading content
+    # Skip empty NL from code
+    # Language repo-aware first
+    # Generic fallback (if used)
+    # Experimental filter
+    # json.dumps converts the dict to string and we add a newline
+    # Convert to path parts (list of folders)
+    # Look for the 'docs' folder which is the root of the documentation
+    # The language code in FastAPI is ALWAYS right after the first 'docs' folder
+    # Example: docs/es/docs/index.md -> parts[idx + 1] is 'es'
+    # If it is a file in the root of the repo or outside of /docs/,
+    # check if any part of the path is a valid language
+    # By default, if not found in a specific folder, we assume English
+    # (This protects the root files of the repo)

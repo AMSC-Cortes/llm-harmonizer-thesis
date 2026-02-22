@@ -533,6 +533,62 @@ def run_alignment_pipeline(
     )
     typer.secho(f"\n✨ ¡Pipeline completado! Los ledgers están en: {hybrid_dir}", fg=typer.colors.GREEN, bold=True)
 
+@app.command("build-ledger-code")
+def build_ledger_code(
+    repo: str = typer.Option(..., help="Nombre lógico del repositorio (ej: myrepo)"),
+    manifest: Path = typer.Option(..., exists=True, help="Manifest JSONL (salida de ingest)"),
+    out: Path = typer.Option(..., help="Salida ledger JSONL para harmonize"),
+    target_lang: str = typer.Option("en", help="Idioma destino canonical"),
+):
+    """
+    Construye un ledger mínimo (sin align/hybrid) para artefactos code_nl (.py)
+    traduciendo de {es,de,zh} -> EN.
+    """
+    allowed = {"es", "de", "zh"}  # origenes (ajusta si quieres)
+    n = 0
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    with manifest.open("r", encoding="utf-8") as f_in, out.open("w", encoding="utf-8") as f_out:
+        for line in f_in:
+            line = line.strip()
+            if not line:
+                continue
+            obj = json.loads(line)
+            lang = (obj.get("language") or "").lower().strip()
+            ext = (obj.get("ext") or "").lower().strip()
+            doc_type = (obj.get("doc_type") or "").lower().strip()
+
+            # Solo queremos python NL extraído (lo que marcaste como code_nl)
+            if ext != ".py" or doc_type != "code_nl":
+                continue
+            if lang not in allowed:
+                continue
+
+            src = {
+                "repo": repo,
+                "path": obj["path"],
+                "language": lang,
+                "segment_id": 0,
+                "content_type": "full_doc",
+                "title": None,
+                "level": None,
+            }
+
+            row = {
+                "source": src,
+                "final": {"chosen_target": {}},  # sin referencia EN alineada
+                "target_lang": target_lang,
+                "ledger_snapshot_id": "code_validation_v1",
+                "constraints": {"min_length_ratio": 0.3, "max_length_ratio": 3.0},
+                "terminology": {},
+            }
+
+            f_out.write(json.dumps(row, ensure_ascii=False) + "\n")
+            n += 1
+
+    print(f"[green]OK[/green] ledger code->EN creado con {n} entradas en {out}")
+
+
 def main():
     app()
 

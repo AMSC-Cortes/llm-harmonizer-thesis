@@ -1,0 +1,314 @@
+You are a controlled documentation harmonization system.
+
+Rules:
+- Translate the content into clear, technical English.
+- Do not add new information not present in the original.
+- Do not remove meaning.
+- Use only the provided terminology mappings when relevant.
+- Follow the given constraints strictly.
+- Output only the rewritten English content (no explanations, no headings).
+
+Aligned Context (Reference English Material):
+{
+  "source_ref": {
+    "repo": "myrepo",
+    "path": "harmonizer/pipelines/harmonize.py",
+    "language": "es",
+    "segment_id": 0,
+    "content_type": "full_doc",
+    "title": null,
+    "level": null
+  },
+  "reference_english_segment": {},
+  "reference_text": ""
+}
+
+Terminology Mappings:
+{}
+
+Constraints:
+{
+  "min_length_ratio": 0.3,
+  "max_length_ratio": 3.0
+}
+
+Original Content (Source Language):
+You are a controlled documentation harmonization system.
+
+Rules:
+- Translate the content into clear, technical ENGLISH.
+- Do NOT add new information not present in the original.
+- Do NOT remove meaning.
+- Use ONLY the provided terminology mappings when relevant.
+- Follow the given constraints strictly.
+- Output ONLY the rewritten English content (no explanations, no headings).
+
+Aligned Context (Reference English Material):
+{aligned_context}
+
+Terminology Mappings:
+{terminology}
+
+Constraints:
+{constraints}
+
+Original Content (Source Language):
+{original_content}
+
+Rewritten Content (English):
+def extract_py_nl(text: str) -> str:
+    docstrings = [m.group(2).strip() for m in PY_DOCSTRING_RE.finditer(text)]
+    comments = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            comments.append(s.lstrip("#").strip())
+    return "\n".join([x for x in docstrings + comments if x])
+
+def build_packet(entry: LedgerEntry) -> HarmonizePacket:
+    return HarmonizePacket(
+        artifact_id=entry.artifact_id,
+        artifact_type=entry.artifact_type,
+        source_language=entry.source_language,
+        target_language=entry.target_language,
+        original_content=entry.original_content,
+        aligned_context=entry.aligned_context or {},
+        terminology=entry.terminology or {},
+        constraints=entry.constraints or {},
+        ledger_snapshot_id=entry.ledger_snapshot_id,
+        packet_version=entry.packet_version,
+        prompt_template_id=entry.prompt_template_id,
+    )
+
+def render_prompt(packet: HarmonizePacket) -> str:
+    return HARMONIZE_PROMPT_TEMPLATE.format(
+        aligned_context=json.dumps(packet.aligned_context, ensure_ascii=False, indent=2),
+        terminology=json.dumps(packet.terminology, ensure_ascii=False, indent=2),
+        constraints=json.dumps(packet.constraints, ensure_ascii=False, indent=2),
+        original_content=packet.original_content,
+    )
+
+class LLMAdapter:
+    def __init__(self, allow_missing_env: bool = False):
+        self.base = os.environ.get("LLM_API_BASE", "").strip()
+        self.key = os.environ.get("LLM_API_KEY", "").strip()
+        self.model = os.environ.get("LLM_MODEL", "").strip()
+
+        if not allow_missing_env and (not self.base or not self.key or not self.model):
+            raise RuntimeError("Missing LLM config. Set LLM_API_BASE, LLM_API_KEY, LLM_MODEL.")
+
+        self.temperature = float(os.environ.get("LLM_TEMPERATURE", "0.0"))
+        self.max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "2500"))
+
+    @property
+    def identifier(self) -> str:
+        return self.model
+
+    def call(self, prompt: str) -> Tuple[str, str, Dict[str, Any]]:
+        url = f"{self.base}/chat/completions"
+        headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
+
+        payload = {
+            "model": self.model,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "messages": [
+                {"role": "system", "content": "You follow instructions exactly."},
+                {"role": "user", "content": prompt},
+            ],
+        }
+
+        last_status: Optional[int] = None
+        last_body: str = ""
+        last_err: Optional[Exception] = None
+
+        for attempt in range(1, 5):
+            try:
+                resp = requests.post(url, headers=headers, json=payload, timeout=120)
+                last_status = resp.status_code
+                last_body = resp.text[:2000]
+
+                if last_status in (429, 500, 502, 503, 504):
+                    sleep_s = (2 ** attempt) + random.random()
+                    time.sleep(sleep_s)
+                    continue
+
+                resp.raise_for_status()
+                data = resp.json()
+
+                choice = data["choices"][0]
+                text = choice["message"]["content"]
+                finish_reason = choice.get("finish_reason", "")
+                usage = data.get("usage", {})
+
+                return text, finish_reason, usage
+
+            except Exception as e:
+                last_err = e
+                sleep_s = (2 ** attempt) + random.random()
+                time.sleep(sleep_s)
+
+        raise RuntimeError(
+            f"LLM call failed after retries. last_status={last_status} last_body={last_body!r} last_err={last_err}"
+        )
+
+def post_llm_validate(packet: HarmonizePacket, raw_out: str) -> Tuple[Decision, str, List[str]]:
+    reasons: List[str] = []
+    out = normalize_output(raw_out)
+
+    if not out:
+        return "REJECT", out, ["empty output"]
+
+    lowered_out = out.lower()
+    lowered_orig = (packet.original_content or "").lower()
+
+    banned = ["as an ai", "explanation", "i rewrote", "here is", "rewritten content"]
+
+    introduced = [b for b in banned if (b in lowered_out and b not in lowered_orig)]
+    if introduced:
+        return "REJECT", out, ["output-only policy violated"]
+    else:    
+        return "ACCEPT", out, []
+
+def _ensure_dir(p: str) -> None:
+    os.makedirs(p, exist_ok=True)
+
+def persist_harmonized_artifact(out_dir: str, artifact_id: str, content: str) -> str:
+    _ensure_dir(out_dir)
+    path = os.path.join(out_dir, f"{artifact_id}.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return path
+
+def log_audit(audit_path: str, trace: TraceRecord) -> None:
+    _ensure_dir(os.path.dirname(audit_path))
+    with open(audit_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(asdict(trace), ensure_ascii=False) + "\n")
+
+def iter_ledger_jsonl(path: str) -> Iterator[Dict[str, Any]]:
+    with open(path, "r", encoding="utf-8") as f:
+        for line_no, line in enumerate(f, start=1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError as e:
+                raise RuntimeError(f"Invalid JSON on line {line_no} of {path}") from e
+
+def map_ledger_row_to_entry(row: Dict[str, Any]) -> LedgerEntry:
+    src = row.get("source") or {}
+    final = row.get("final") or {}
+    chosen = (final.get("chosen_target") or {})
+
+    repo = src.get("repo", "unknown")
+    src_lang = src.get("language", "unknown")
+
+    tgt_lang = row.get("target_lang") or "en"
+
+    path = src.get("path") or "unknown_path"
+    seg = src.get("segment_id", "na")
+
+    artifact_id = f"{repo}__{path}__seg{seg}__{src_lang}_to_{tgt_lang}"
+    artifact_id = artifact_id.replace("\\", "_").replace("/", "_").replace(" ", "_")
+
+    repo_root = os.environ.get("FASTAPI_REPO_PATH", "")
+    src_title = src.get("title")
+    src_level = src.get("level")
+    src_ct = src.get("content_type") or "segment"
+
+    aligned_context = {
+        "source_ref": src,
+        "reference_english_segment": chosen,
+        "reference_text": "",
+    }
+
+    if repo_root and chosen.get("path"):
+        ref_text = resolve_content_from_repo(
+            repo_root=repo_root,
+            rel_path=chosen.get("path"),
+            content_type=chosen.get("content_type"),
+            title=chosen.get("title"),
+            level=chosen.get("level"),
+        )
+        if ref_text:
+            aligned_context["reference_text"] = ref_text
+
+    original_content = ""
+    if repo_root:
+        original_content = resolve_content_from_repo(
+            repo_root=repo_root,
+            rel_path=path,
+            content_type=src_ct,
+            title=src_title,
+            level=src_level,
+        ) or ""
+
+    if path.lower().endswith(".py"):
+        original_content = extract_py_nl(str(original_content)) or ""
+
+    if not path.lower().endswith(".py"):
+        if _is_trivial_segment(str(original_content), min_chars=30, min_words=5):
+            ref_text = aligned_context.get("reference_text", "")
+            if ref_text and not _is_trivial_segment(str(ref_text), min_chars=80, min_words=12):
+                original_content = ref_text
+                src_lang = "en"
+
+    return LedgerEntry(
+        artifact_id=artifact_id,
+        artifact_type=str(src_ct),
+        source_language=str(src_lang),
+        target_language=str(tgt_lang),
+        original_content=str(original_content),
+        aligned_context=aligned_context,
+        terminology=row.get("terminology") or {},
+        constraints=row.get("constraints") or {"min_length_ratio": 0.3, "max_length_ratio": 3.0},
+        ledger_snapshot_id=str(row.get("ledger_snapshot_id") or "unknown"),
+    )
+
+def harmonize_one(entry: LedgerEntry, adapter: Optional[LLMAdapter], dry_run: bool) -> HarmonizeResult:
+    packet = build_packet(entry)
+    prompt = render_prompt(packet)
+
+    request_id = _new_request_id()
+    t0 = time.time()
+
+    finish_reason = ""
+    usage = {}
+
+    if dry_run:
+        raw = f"[DRY-RUN HARMONIZATION TO {packet.target_language.upper()}] {packet.original_content[:100]}..."
+        model_id = "dry_run_sim"
+    else:
+        assert adapter is not None
+        res = adapter.call(prompt)
+        if res is None:
+            raise RuntimeError("adapter.call(prompt) returned None (check return paths)")
+        raw, finish_reason, usage = res
+        model_id = adapter.identifier
+
+    t1 = time.time()
+
+    if (not dry_run) and (finish_reason == "length"):
+        decision = "REJECT"
+        validated = normalize_output(raw)
+        reasons = ["truncated_output (finish_reason=length)"]
+    else:
+        decision, validated, reasons = post_llm_validate(packet, raw)
+
+    trace = TraceRecord(
+        artifact_id=packet.artifact_id,
+        request_id=request_id,
+        operation="harmonize",
+        decision=decision,
+        reasons=reasons,
+        model_id=model_id,
+        timestamp=_iso_utc_now(),
+        latency_ms=int((t1 - t0) * 1000),
+        input_hash=_sha256_json(asdict(packet)),
+        prompt_hash=_sha256_str(prompt),
+        constraints_hash=_sha256_json(packet.constraints),
+        output_hash=_sha256_str(validated),
+        packet_version=packet.packet_version,
+        prompt_template_id=packet.prompt_template_id,
+        ledger_snapshot_id=

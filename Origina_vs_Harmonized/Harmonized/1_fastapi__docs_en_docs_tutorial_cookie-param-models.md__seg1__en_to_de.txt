@@ -1,0 +1,7 @@
+## Cookies with a Pydantic Model { #cookies-with-a-pydantic-model }
+
+Declare the **cookie** parameters required in a **Pydantic model**, and then specify the parameter as `Cookie`:
+
+{* ../../docs_src/cookie_param_models/tutorial001_an_py310.py hl[9:12,16] *}
+
+**FastAPI** will **extract** the data for **each field** from the **cookies** received in the request and provide you with the defined Pydantic model.

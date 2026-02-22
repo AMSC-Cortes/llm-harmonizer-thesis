@@ -1,0 +1,13 @@
+## What is a Container Image { #what-is-a-container-image }
+
+A **container** is executed from a **container image**.
+
+A container image is a **static** version of all files, environment variables, and the default command/program that should be included in a container. **Static** here indicates that the container **image** is not active, it is not being executed, but rather consists solely of the packaged files and metadata.
+
+In contrast to a "**container image**," which refers to the stored static content, a "**container**" typically denotes the running instance, the entity that is being **executed**.
+
+When the **container** is initiated and operational (launched from a **container image**), it may create or modify files, environment variables, etc. These modifications will only exist within that container and will not be retained in the underlying container image (they will not be saved to disk).
+
+A container image is analogous to the **program** file and its contents, such as `python` and a file named `main.py`.
+
+The **container** itself (as opposed to the **container image**) is the actual running instance of the image, similar to a **process**. In fact, a container operates only when it has a **process running** (and typically, it runs just a single process). The container ceases to function when there is no process running within it.

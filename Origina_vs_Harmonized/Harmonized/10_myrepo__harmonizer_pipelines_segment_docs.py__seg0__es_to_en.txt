@@ -1,0 +1,25 @@
+Divide a parsed document into semantic segments based on headings.
+
+    Strategy:
+    - Each heading initiates a new segment
+    - The hierarchy (level of the heading) is preserved
+    - If there are no headings, the entire document is a single segment
+
+    Returns
+    -------
+    List[Dict[str, Any]]
+        List of segments with associated metadata and text
+Performs semantic segmentation on a parsed JSONL file.
+
+    Parameters
+    ----------
+    in_path : Path
+        Input JSONL (result of parse_docs)
+    out_jsonl : Path
+        Output JSONL with segments
+
+    Returns
+    -------
+    int
+        Total number of segments generated
+Simple case: without structure

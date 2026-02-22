@@ -1,0 +1,56 @@
+Heuristic: typical technical tokens in documentation:
+- snake_case: foo_bar, response_model
+- CamelCase: OAuth2PasswordBearer, BaseModel
+- ALLCAPS acronyms: HTTP, JSON, OAuth2 (partial capture)
+- paths: /docs, /items/{id}
+- header-like: X-Request-ID (captured by tokens with '-')
+=========================
+CONFIG (EDIT THESE TWO)
+=========================
+Path to the cloned repository (raw fastapi) to extract segments
+=========================
+GRADING THRESHOLDS
+=========================
+Hard requirements for structure
+Target languages to process
+=========================
+PATHS
+=========================
+technical tokens: letters, numbers, _, #, -
+content between `...`
+{ #anchor-name }
+{ * path * } / {* path *} FastAPI style
+count lines that start with #..######
+simple URL extractor
+snake_case
+CamelCase / PascalCase (minimum 2 “humps”)
+ALLCAPS acronyms (2+)
+paths
+header-like tokens with hyphens (simple)
+filter noise (very short)
+count fences ``` (each occurrence)
+comparison by count (if there are 0 in src, score 1.0)
+penalize differences: 1.0 if equal, decrease based on distance
+keepends=False + lineterm="" => prevents lines from sticking together
+Approach: count lines +/-
+1) common extensions
+2) any extension
+3) aggressive fallback for debug (can be removed later)
+Ensure repo path is available for resolve_content_from_repo
+Build attempted ids from disk
+Diagnostic sample
+Canonical EN from source (expected language en)
+Original from chosen_target (expected language == lang)
+Metrics (safeguards)
+--- Extra metrics ---
+Structural hard gates (if structure is broken, it fails)
+Missing context gates (not a "fail," but we mark it)
+Quality indicators (alignment with canonical and technical preservation)
+lev_ch is in 0..100 or ""
+Grade aggregation
+- FAIL if there are structural gates or any of the buckets FAIL
+- WARN if any WARN and none FAIL
+- PASS if all PASS
+Write global CSV
+still write header-only file
+Write summary

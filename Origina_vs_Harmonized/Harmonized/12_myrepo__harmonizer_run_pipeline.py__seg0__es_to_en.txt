@@ -1,0 +1,46 @@
+run_pipeline.py  
+Reproducible orchestrator (end-to-end) for the project "LLM-Based Multilingual Documentation Harmonizer."  
+
+Design:  
+- CLI (typer) = manual execution of individual stages.  
+- run_pipeline.py (argparse) = full, reproducible execution, with run_id and organized outputs.  
+
+Output structure per run:  
+data/runs/<run_id>/  
+  00_manifest/<repo>_manifest.json  
+  01_parsed/<repo>_parsed.jsonl  
+  02_segments/<repo>_segments.jsonl  
+  03_align/  
+     align_rules_<src>_<tgt>.json  
+     align_emb_<src>_<tgt>.json  
+     align_rules_<src>_index.json  
+     align_emb_<src>_index.json  
+  04_hybrid/  
+     ledger_<src>_<tgt>.jsonl  
+     hybrid_summary_<src>.json  
+  05_harmonize/  
+     <tgt>/audit_log.jsonl + harmonizer outputs  
+  run_config.json  
+  metrics.json  
+
+Pipelines (core)  
+-----------------------------  
+Utils  
+-----------------------------  
+e.g. "ingest, parse, segment, align, hybrid, harmonize"  
+-----------------------------  
+Config dataclasses  
+-----------------------------  
+-----------------------------  
+Stage runners  
+-----------------------------  
+If missing, we omit to avoid breaking the complete run  
+-----------------------------  
+Main Orchestrator  
+-----------------------------  
+Persist run config early  
+If the manifest is not created in this run, it must exist  
+Determine targets if "auto" was used (optional enhancement)  
+Align stages  
+Hybrid merge (ledger creation)  
+Harmonize (LLM calls)

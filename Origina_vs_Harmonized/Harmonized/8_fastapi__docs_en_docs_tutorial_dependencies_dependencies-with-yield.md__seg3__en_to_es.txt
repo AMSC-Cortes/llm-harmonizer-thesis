@@ -1,0 +1,33 @@
+## Sub-dependencies with `yield` { #sub-dependencies-with-yield }
+
+You can have sub-dependencies and "trees" of sub-dependencies of any size and shape, and any or all of them can use `yield`.
+
+**FastAPI** will ensure that the "exit code" in each dependency with `yield` is executed in the correct order.
+
+For example, `dependency_c` can depend on `dependency_b`, and `dependency_b` can depend on `dependency_a`:
+
+{* ../../docs_src/dependencies/tutorial008_an_py39.py hl[6,14,22] *}
+
+All of them can utilize `yield`.
+
+In this scenario, `dependency_c`, to execute its exit code, requires the value from `dependency_b` (referred to as `dep_b`) to still be available.
+
+Additionally, `dependency_b` requires the value from `dependency_a` (referred to as `dep_a`) to be available for its exit code.
+
+{* ../../docs_src/dependencies/tutorial008_an_py39.py hl[18:19,26:27] *}
+
+Similarly, you could have some dependencies using `yield` and others using `return`, with some of those depending on others.
+
+You could also have a single dependency that requires multiple other dependencies with `yield`, etc.
+
+You can create any combination of dependencies you desire.
+
+**FastAPI** will ensure that everything is executed in the correct order.
+
+/// note | Technical Details
+
+This functionality is made possible by Python's <a href="https://docs.python.org/3/library/contextlib.html" class="external-link" target="_blank">Context Managers</a>.
+
+**FastAPI** utilizes them internally to accomplish this.
+
+///

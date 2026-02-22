@@ -1,0 +1,28 @@
+Read a JSON Lines (JSONL) file and produce a dictionary for each line. Normalize a path by removing common language directories. This allows for the comparison of equivalent documents across languages.
+
+Example:
+docs\\de\\docs\\advanced\\events.md  ->  docs\\docs\\advanced\\events.md
+
+Text to embed:
+- In this version, ONLY the heading title (semantic signal).
+- Metadata (path, level, repo, lang) is used as "hard gating," not as text for embeddings.
+
+Calculate the cosine similarity matrix between already normalized matrices. Bucket key to restrict the search:
+- normalized_path: prevents README.md from aligning with arbitrary docs
+- heading level: enforces H2 with H2, H3 with H3, etc.
+
+Align segments between source_lang and target_lang using multilingual embeddings, applying prior structural "gating."
+
+Hard gating:
+- same normalized_path (removing language directories)
+- same heading level
+
+Embedding:
+- only the title (title) is embedded.
+
+Save the alignment report as JSON with readable indentation. Minimum list of common language codes in documentation paths. (This is not exhaustive; if more appear, you can extend it without risk.) We filter only headings. We remove the strict path filter with slashes and use a simple check.
+
+--- START DIAGNOSTIC BLOCK ---
+--- END DIAGNOSTIC BLOCK ---
+
+Bucket target segments by (normalized_path, level). If a key cannot be formed, it is ignored. Process by bucket to reduce false positives. If the title is empty, it does not provide a semantic signal. Embed: 1 vs N (per bucket). Top-k within the bucket.

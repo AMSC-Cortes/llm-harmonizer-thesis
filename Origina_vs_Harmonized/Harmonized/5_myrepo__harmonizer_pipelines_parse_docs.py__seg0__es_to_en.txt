@@ -1,0 +1,168 @@
+Normalize a link aggressively to eliminate residual noise from HTML/Markdown.
+
+    Actions:
+    - decode HTML entities
+    - trim common quotes, parentheses, and closing signs
+    - remove HTML fragments such as </a>, <img ...>
+    - cut any remainder after spaces or markup signs
+Remove simple HTML tags within a string (e.g., <a ...>Text</a>).
+    Useful for normalizing headings that contain embedded HTML.
+Extract links in a structured manner from markdown-it tokens.
+
+    Supports:
+    - links: 'link_open' tokens (attr href)
+    - images: 'image' tokens (attr src)
+    - embedded HTML: searches for href="..." in html_inline/html_block tokens
+    - fallback: direct URLs in the text (regex)
+
+    Parameters
+    ----------
+    tokens : List[Token]
+        Tokens returned by markdown-it when parsing the document.
+    raw_text : str
+        Complete original text (used as a fallback for loose URLs).
+
+    Returns
+    -------
+    List[str]
+        List of normalized, deduplicated links preserving order.
+Extract links from plain text using regex (baseline).
+
+    Supports:
+    - direct URLs: https://example.com
+    - Markdown links: [text](https://example.com)
+
+    Note:
+    - For Markdown/MDX, we prefer structured extraction via tokens (extract_links_from_tokens).
+    - For RST, we maintain this heuristic as a baseline.
+
+    Parameters
+    ----------
+    text : str
+        Complete content of the document.
+
+    Returns
+    -------
+    List[str]
+        List of links found in the text.
+Parse a Markdown document and extract its basic structure.
+
+    Extracts:
+    - Headings (level and title)
+    - Count of code blocks
+    - Links (enhanced: token-based extraction + normalization)
+
+    Parameters
+    ----------
+    text : str
+        Content of the Markdown file.
+
+    Returns
+    -------
+    Dict[str, Any]
+        Dictionary with:
+        - headings: list of {level, title}
+        - code_blocks: number of code blocks
+        - links: list of links found (normalized and deduplicated)
+Parse a reStructuredText (RST) document using simple heuristics.
+
+    Strategy:
+    - Headings: detects underlined lines with ===, ---, ~~~, etc.
+    - Code blocks: looks for '.. code-block::' directives or use of '::'
+    - Links: regex baseline + normalization
+
+    Parameters
+    ----------
+    text : str
+        Content of the RST file.
+
+    Returns
+    -------
+    Dict[str, Any]
+        Dictionary with:
+        - headings: list of {level, title}
+        - code_blocks: estimated number of code blocks
+        - links: list of links found
+Iterate over a JSON manifest file.
+
+    The manifest must be a list of objects where each object represents
+    a document file with metadata (path, ext, language, hash, etc.).
+
+    Parameters
+    ----------
+    manifest_path : Path
+        Path to the JSON manifest file.
+
+    Yields
+    ------
+    Dict[str, Any]
+        Each manifest entry as a dictionary.
+Execute structural parsing on the documents listed in a manifest.
+
+    Flow:
+    1. Read the JSON manifest
+    2. For each document file:
+       - Reconstruct the full path in the local repository
+       - Parse Markdown or RST
+       - Extract structure (headings, code blocks, links)
+    3. Save each result as a JSON line (JSONL)
+
+    Parameters
+    ----------
+    manifest_path : Path
+        Path to the JSON manifest.
+    repo_root : Path
+        Root path of the locally cloned repository.
+    out_jsonl : Path
+        Output file in JSON Lines format (.jsonl).
+
+    Returns
+    -------
+    int
+        Total number of documents processed.
+Initialize the CommonMark parser for Markdown.
+This allows us to analyze the document structure (headings, code blocks, etc.)
+-------------------------------------------------------------------------
+Extraction and normalization of links (enhanced)
+-------------------------------------------------------------------------
+Motivation:
+- The pure regex approach tends to capture "noise" (e.g., '"><img', '</a>')
+- In real repositories (FastAPI, freeCodeCamp) there are badges and embedded HTML
+- Using markdown-it tokens allows for structured extraction of href/src
+-------------------------------------------------------------------------
+Fallback regex for direct URLs in text (in case they do not appear as link/image tokens)
+Extract href="..." from embedded HTML in Markdown (html_inline / html_block)
+Decode HTML entities and clean edges
+Remove common HTML fragments
+Cut if "garbage" remains after spaces or quotes
+Final trimming of dangling punctuation
+1) Structural extraction from tokens
+Extract href="..." if it appears within embedded HTML
+2) Fallback: direct URLs in the text (in case they were not detected as tokens)
+3) Deduplicate while preserving order
+-------------------------------------------------------------------------
+RST: we maintain a simple heuristic for now (sufficient for baseline)
+-------------------------------------------------------------------------
+Regular expression to capture:
+- Direct URLs (http/https)
+- Markdown-style links: [text](url)
+Note: In real RST, there are more variants, but for this phase, the baseline is used.
+We traverse the tokens generated by markdown-it
+Detect header openings (h1, h2, h3, etc.)
+Example: h1 -> level 1, h2 -> level 2
+The next token usually contains the heading text
+Detect code blocks of type ``` or indented
+Extract links using tokens (much cleaner than regex in real Markdown)
+Detect headings based on underlining
+If the next line is an "underline" of the same length with typical RST symbols
+Heuristic counting of code blocks
+Extract links (baseline) + normalization
+Load each line as an independent object
+Create output folders if they do not exist
+Relative path within the repo
+Only parse Markdown and RST in this phase
+If the file does not exist locally, skip it
+Read the file content in an error-tolerant manner
+Select parser based on type
+Build the structured record
+Save as a JSON line

@@ -1,0 +1,6 @@
+CONFIGURATION  
+1. Execute alignment  
+source_lang is foreign, target_lang is always 'en'  
+2. Sampling for Sanity Check and token savings  
+3. Create the specific Ledger  
+We save in the format expected by your harmonize.py (one line per pair)

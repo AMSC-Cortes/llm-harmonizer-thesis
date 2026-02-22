@@ -4,7 +4,8 @@ from harmonizer.utils.lang import infer_fastapi_lang_from_path
 from pathlib import Path
 from typing import List, Dict,Optional
 
-SUPPORTED_EXT = {".md", ".mdx", ".rst", ".json"}
+SUPPORTED_EXT = {".md", ".mdx", ".rst", ".json", ".py"}
+
 
 
 EXCLUDED_DIRS = {
@@ -19,6 +20,24 @@ EXCLUDED_DIRS = {
     ".cache",
 }
 
+import re
+
+PY_DOCSTRING_RE = re.compile(r'("""|\'\'\')(.*?)(\1)', re.DOTALL)
+
+def extract_py_nl(text: str) -> str:
+    # Extract docstrings
+    docstrings = [m.group(2).strip() for m in PY_DOCSTRING_RE.finditer(text)]
+
+    # Extract comments
+    comments = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            comments.append(s.lstrip("#").strip())
+
+    return "\n".join([x for x in docstrings + comments if x])
+
+
 
 
 
@@ -32,11 +51,11 @@ def detect_language(text: str, path: Optional[Path] = None) -> str:
 
     # Si no hay ruta, mantenemos tu heurística actual como fallback
     sample = text.lower()
-    if any(w in sample for w in [" el ", " la ", " los "]): return "es"
-    if any(w in sample for w in [" der ", " die ", " das "]): return "de"
+    if any(w in sample for w in [" el ", " la ", " los ", " las ", " una ", " porque ", " para ", " también "]): return "es"
+    if any(w in sample for w in [" der ", " die ", " das ", " und ", " nicht ", " für ", " wird ", " mit ", "ß"]): return "de"
     if any(w in sample for w in [" the ", " and "]): return "en"
     
-    return "en" # Fallback seguro
+    return "unknown" # Fallback seguro
 
 
 def file_hash(path: Path) -> str:
@@ -59,9 +78,24 @@ def ingest_repo(repo_name: str, root_path: Path) -> List[Dict]:
         rel_path = str(path.relative_to(root_path)).replace("\\", "/")
 
         try:
-            content = path.read_text(encoding="utf-8", errors="ignore")
+            raw_content = path.read_text(encoding="utf-8", errors="ignore")
         except Exception:
             continue
+
+        ext = path.suffix.lower()
+        content = raw_content
+        doc_type = "json" if ext == ".json" else "text"
+        extraction = "raw"
+
+        if ext == ".py":
+            content = extract_py_nl(raw_content)
+            doc_type = "code_nl"
+            extraction = "py_nl"
+
+        # Skip empty NL from code
+        if ext == ".py" and not content.strip():
+            continue
+
 
         # ✅ language repo-aware primero
         lang = None
@@ -71,6 +105,10 @@ def ingest_repo(repo_name: str, root_path: Path) -> List[Dict]:
         # fallback genérico (si lo usas)
         if not lang:
             lang = detect_language(content)
+
+        if lang == "unknown":
+            continue
+    
 
         # ✅ filtro experimental
         allowed = {"en", "es", "de", "zh"}
@@ -85,7 +123,9 @@ def ingest_repo(repo_name: str, root_path: Path) -> List[Dict]:
                 "language": lang,
                 "hash": file_hash(path),
                 "size_bytes": path.stat().st_size,
-                "doc_type": "json" if path.suffix.lower() == ".json" else "text",
+                "doc_type": doc_type,
+                "extraction": extraction,
+
             }
         )
 

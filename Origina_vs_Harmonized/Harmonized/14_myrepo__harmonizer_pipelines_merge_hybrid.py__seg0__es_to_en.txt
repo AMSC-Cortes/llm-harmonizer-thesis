@@ -1,0 +1,8 @@
+Returns a decision dictionary with improved logic for non-Latin languages. Creates a JSONL ledger with a unique decision per source segment in English for a target language. Stable UID for join: repo|path|lang|segment_id|level. Stable UID of the target (without source language). 
+1) PRIORITY: Consensus (If both match, we lower our guard). If they point to the same target, we accept scores from 0.75. 
+2) High rules (Perfect or nearly perfect anchors). 
+3) Embed only (Semantic rescue for Chinese/Ukrainian). This is where 'About Pydantic' or 'Introduction' is saved if the rules fail. 
+4) Strong conflict (Only if both exist, disagree, and the AI is very strong). 
+5) Fallback: If the rules are moderately good but there was no consensus or strong embed. 
+6) There is really no match. 
+To iterate only existing source segments: use rules+emb keys. Source segment (taken from rules or embed). Input path where your JSON rules and embeddings are located. Output folder for the new ledgers. Languages you have in that folder. Exact name formats provided by the user.
